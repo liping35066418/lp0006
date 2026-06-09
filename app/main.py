@@ -438,10 +438,10 @@ async def api_drilldown_movie(
         )
         if sd:
             from sqlalchemy import func
-            q = q.filter(func.date(Order.start_time) >= sd)
+            q = q.filter(func.date(Order.start_time) >= sd.strftime("%Y-%m-%d"))
         if ed:
             from sqlalchemy import func
-            q = q.filter(func.date(Order.start_time) <= ed)
+            q = q.filter(func.date(Order.start_time) <= ed.strftime("%Y-%m-%d"))
         total = q.count()
         orders = q.order_by(Order.start_time.desc()).offset((page - 1) * page_size).limit(page_size).all()
         from app.analytics import get_order_detail

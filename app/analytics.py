@@ -1,5 +1,5 @@
 from datetime import datetime, date, timedelta
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 from sqlalchemy.orm import Session
 from sqlalchemy import func, and_, or_, extract
 from app.models import (
@@ -19,17 +19,53 @@ def parse_date(s: Optional[str]) -> Optional[date]:
     raise ValueError(f"日期格式错误: {s}")
 
 
+def _resolve_sql_date(val) -> Optional[date]:
+    if val is None:
+        return None
+    if isinstance(val, date):
+        return val
+    if isinstance(val, datetime):
+        return val.date()
+    if isinstance(val, str):
+        try:
+            return datetime.strptime(val, "%Y-%m-%d").date()
+        except ValueError:
+            return None
+    return None
+
+
+def resolve_date_range(
+    db: Session,
+    start: Optional[date] = None,
+    end: Optional[date] = None,
+) -> Tuple[date, date]:
+    if not start:
+        sd = db.query(func.date(func.min(Order.start_time))).scalar()
+        start = _resolve_sql_date(sd)
+        if start is None:
+            start = date.today() - timedelta(days=30)
+    if not end:
+        end = date.today()
+    return start, end
+
+
+def _d(d: date) -> str:
+    return d.strftime("%Y-%m-%d")
+
+
 def filter_orders_by_date(db: Session, start: Optional[date] = None, end: Optional[date] = None):
     q = db.query(Order).filter(Order.status == "已完成")
     if start:
-        q = q.filter(func.date(Order.start_time) >= start)
+        q = q.filter(func.date(Order.start_time) >= _d(start))
     if end:
-        q = q.filter(func.date(Order.start_time) <= end)
+        q = q.filter(func.date(Order.start_time) <= _d(end))
     return q
 
 
 def get_overview(db: Session, start_date: Optional[date] = None, end_date: Optional[date] = None) -> Dict[str, Any]:
-    q = filter_orders_by_date(db, start_date, end_date)
+    order_sd, order_ed = resolve_date_range(db, start_date, end_date)
+
+    q = filter_orders_by_date(db, order_sd, order_ed)
     orders = q.all()
 
     total_orders = len(orders)
@@ -53,11 +89,10 @@ def get_overview(db: Session, start_date: Optional[date] = None, end_date: Optio
     room_profit = total_room_fee * (1 - room_cost_rate)
     total_profit = round(room_profit + items_profit, 2)
 
-    new_members = 0
-    if start_date:
-        new_members = db.query(func.count(Member.id)).filter(Member.join_date >= start_date).filter(
-            ~end_date or Member.join_date <= end_date
-        ).scalar() or 0
+    new_members_q = db.query(Member)
+    new_members_q = new_members_q.filter(Member.join_date >= _d(order_sd))
+    new_members_q = new_members_q.filter(Member.join_date <= _d(order_ed))
+    new_members = new_members_q.count()
 
     avg_order = round(total_revenue / total_orders, 2) if total_orders else 0
 
@@ -154,14 +189,7 @@ def get_traffic_weekend_vs_workday(db: Session, start_date: Optional[date] = Non
 
 
 def get_daily_summary(db: Session, start_date: Optional[date] = None, end_date: Optional[date] = None) -> List[Dict]:
-    if not start_date:
-        start_date = (db.query(func.date(func.min(Order.start_time))).scalar())
-        if isinstance(start_date, str):
-            start_date = datetime.strptime(start_date, "%Y-%m-%d").date()
-        elif start_date is None:
-            start_date = date.today() - timedelta(days=30)
-    if not end_date:
-        end_date = date.today()
+    start_date, end_date = resolve_date_range(db, start_date, end_date)
 
     q = db.query(
         func.date(Order.start_time).label("d"),
@@ -172,8 +200,8 @@ def get_daily_summary(db: Session, start_date: Optional[date] = None, end_date: 
         func.sum(Order.items_total).label("items"),
     ).filter(
         Order.status == "已完成",
-        func.date(Order.start_time) >= start_date,
-        func.date(Order.start_time) <= end_date,
+        func.date(Order.start_time) >= _d(start_date),
+        func.date(Order.start_time) <= _d(end_date),
     ).group_by("d").order_by("d")
 
     daily_map = {r.d: r for r in q.all()}
@@ -212,9 +240,9 @@ def get_movie_ranking(db: Session, start_date: Optional[date] = None, end_date: 
                       top_n: int = 20, genre: Optional[str] = None) -> List[Dict]:
     q = db.query(Movie).join(MoviePlay).join(Order).filter(Order.status == "已完成")
     if start_date:
-        q = q.filter(func.date(Order.start_time) >= start_date)
+        q = q.filter(func.date(Order.start_time) >= _d(start_date))
     if end_date:
-        q = q.filter(func.date(Order.start_time) <= end_date)
+        q = q.filter(func.date(Order.start_time) <= _d(end_date))
     if genre:
         q = q.filter(Movie.genre == genre)
 
@@ -226,9 +254,9 @@ def get_movie_ranking(db: Session, start_date: Optional[date] = None, end_date: 
             Order.status == "已完成",
         )
         if start_date:
-            plays_q = plays_q.filter(func.date(Order.start_time) >= start_date)
+            plays_q = plays_q.filter(func.date(Order.start_time) >= _d(start_date))
         if end_date:
-            plays_q = plays_q.filter(func.date(Order.start_time) <= end_date)
+            plays_q = plays_q.filter(func.date(Order.start_time) <= _d(end_date))
         plays = plays_q.all()
         movie = db.query(Movie).get(mid)
         result.append({
@@ -267,9 +295,9 @@ def get_snack_stats(db: Session, start_date: Optional[date] = None, end_date: Op
                     category: Optional[str] = None) -> List[Dict]:
     q = db.query(OrderItem).join(Order).filter(Order.status == "已完成")
     if start_date:
-        q = q.filter(func.date(Order.start_time) >= start_date)
+        q = q.filter(func.date(Order.start_time) >= _d(start_date))
     if end_date:
-        q = q.filter(func.date(Order.start_time) <= end_date)
+        q = q.filter(func.date(Order.start_time) <= _d(end_date))
     if category:
         q = q.join(Snack).filter(Snack.category == category)
 
@@ -328,6 +356,8 @@ def get_snack_category_stats(db: Session, start_date: Optional[date] = None, end
 
 
 def get_member_overview(db: Session, start_date: Optional[date] = None, end_date: Optional[date] = None) -> Dict:
+    eff_sd, eff_ed = resolve_date_range(db, start_date, end_date)
+
     total_members = db.query(func.count(Member.id)).scalar() or 0
     level_stats = db.query(Member.level, func.count(Member.id)).group_by(Member.level).all()
     levels = {lvl: cnt for lvl, cnt in level_stats}
@@ -343,10 +373,8 @@ def get_member_overview(db: Session, start_date: Optional[date] = None, end_date
     normal_members = total_members - active_members - sleep_members
 
     recharges_q = db.query(MemberRecharge)
-    if start_date:
-        recharges_q = recharges_q.filter(func.date(MemberRecharge.recharge_date) >= start_date)
-    if end_date:
-        recharges_q = recharges_q.filter(func.date(MemberRecharge.recharge_date) <= end_date)
+    recharges_q = recharges_q.filter(func.date(MemberRecharge.recharge_date) >= _d(eff_sd))
+    recharges_q = recharges_q.filter(func.date(MemberRecharge.recharge_date) <= _d(eff_ed))
     recharges = recharges_q.all()
     total_recharge_amount = sum(r.amount for r in recharges)
     total_recharge_bonus = sum(r.bonus for r in recharges)
@@ -354,18 +382,14 @@ def get_member_overview(db: Session, start_date: Optional[date] = None, end_date
     unique_recharging_members = len(set(r.member_id for r in recharges))
 
     member_q = db.query(Order).filter(Order.is_member == True, Order.status == "已完成")
-    if start_date:
-        member_q = member_q.filter(func.date(Order.start_time) >= start_date)
-    if end_date:
-        member_q = member_q.filter(func.date(Order.start_time) <= end_date)
+    member_q = member_q.filter(func.date(Order.start_time) >= _d(eff_sd))
+    member_q = member_q.filter(func.date(Order.start_time) <= _d(eff_ed))
     member_orders = member_q.all()
     unique_consuming_members = len(set(o.member_id for o in member_orders if o.member_id))
 
     new_members_q = db.query(Member)
-    if start_date:
-        new_members_q = new_members_q.filter(Member.join_date >= start_date)
-    if end_date:
-        new_members_q = new_members_q.filter(Member.join_date <= end_date)
+    new_members_q = new_members_q.filter(Member.join_date >= _d(eff_sd))
+    new_members_q = new_members_q.filter(Member.join_date <= _d(eff_ed))
     new_members = new_members_q.count()
 
     return {
@@ -395,15 +419,15 @@ def get_member_ranking(db: Session, start_date: Optional[date] = None, end_date:
     for m in mems:
         oq = db.query(Order).filter(Order.member_id == m.id, Order.status == "已完成")
         if start_date:
-            oq = oq.filter(func.date(Order.start_time) >= start_date)
+            oq = oq.filter(func.date(Order.start_time) >= _d(start_date))
         if end_date:
-            oq = oq.filter(func.date(Order.start_time) <= end_date)
+            oq = oq.filter(func.date(Order.start_time) <= _d(end_date))
         orders = oq.all()
         rq = db.query(MemberRecharge).filter(MemberRecharge.member_id == m.id)
         if start_date:
-            rq = rq.filter(func.date(MemberRecharge.recharge_date) >= start_date)
+            rq = rq.filter(func.date(MemberRecharge.recharge_date) >= _d(start_date))
         if end_date:
-            rq = rq.filter(func.date(MemberRecharge.recharge_date) <= end_date)
+            rq = rq.filter(func.date(MemberRecharge.recharge_date) <= _d(end_date))
         recs = rq.all()
 
         movie_ids = []
@@ -463,21 +487,15 @@ def get_member_ranking(db: Session, start_date: Optional[date] = None, end_date:
 def get_room_stats(db: Session, start_date: Optional[date] = None, end_date: Optional[date] = None) -> List[Dict]:
     rooms = db.query(Room).all()
     result = []
-    if not start_date:
-        sd = db.query(func.date(func.min(Order.start_time))).scalar()
-        start_date = datetime.strptime(sd, "%Y-%m-%d").date() if isinstance(sd, str) else date.today() - timedelta(days=30)
-    if not end_date:
-        end_date = date.today()
+    start_date, end_date = resolve_date_range(db, start_date, end_date)
     total_days = (end_date - start_date).days + 1
     operating_hours_per_day = 14
     max_hours = total_days * operating_hours_per_day
 
     for room in rooms:
         oq = db.query(Order).filter(Order.room_id == room.id, Order.status == "已完成")
-        if start_date:
-            oq = oq.filter(func.date(Order.start_time) >= start_date)
-        if end_date:
-            oq = oq.filter(func.date(Order.start_time) <= end_date)
+        oq = oq.filter(func.date(Order.start_time) >= _d(start_date))
+        oq = oq.filter(func.date(Order.start_time) <= _d(end_date))
         orders = oq.all()
         hours = sum(o.hours for o in orders)
         rev = sum(o.total_amount for o in orders)
@@ -563,9 +581,9 @@ def get_order_list(db: Session, start_date: Optional[date] = None, end_date: Opt
                    member_id: Optional[int] = None, page: int = 1, page_size: int = 50) -> Dict:
     q = db.query(Order).filter(Order.status == "已完成")
     if start_date:
-        q = q.filter(func.date(Order.start_time) >= start_date)
+        q = q.filter(func.date(Order.start_time) >= _d(start_date))
     if end_date:
-        q = q.filter(func.date(Order.start_time) <= end_date)
+        q = q.filter(func.date(Order.start_time) <= _d(end_date))
     if customer_type:
         q = q.filter(Order.customer_type == customer_type)
     if room_id:

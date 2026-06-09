@@ -1,7 +1,39 @@
 # Logs
-logs
+logs/
 *.log
 npm-debug.log*
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+venv/
+env/
+ENV/
+.venv/
+
+# Project data
+data/*.db
+data/*.db-journal
+exports/
+nohup.out
 yarn-debug.log*
 yarn-error.log*
 lerna-debug.log*

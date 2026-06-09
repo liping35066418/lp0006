@@ -1,0 +1,41 @@
+server:
+  host: "127.0.0.1"
+  port: 8606
+
+database:
+  path: "data/cinema_analytics.db"
+  echo: false
+
+logging:
+  level: "INFO"
+  dir: "logs"
+  file: "app.log"
+  max_bytes: 10485760
+  backup_count: 5
+
+business:
+  rooms:
+    - id: 1
+      name: "标准包间A"
+      capacity: 4
+      hourly_rate: 88
+    - id: 2
+      name: "标准包间B"
+      capacity: 4
+      hourly_rate: 88
+    - id: 3
+      name: "豪华包间A"
+      capacity: 6
+      hourly_rate: 128
+    - id: 4
+      name: "豪华包间B"
+      capacity: 6
+      hourly_rate: 128
+    - id: 5
+      name: "VIP包间"
+      capacity: 8
+      hourly_rate: 188
+    - id: 6
+      name: "情侣包间"
+      capacity: 2
+      hourly_rate: 68
